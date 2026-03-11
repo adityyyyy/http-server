@@ -1,7 +1,6 @@
 use std::io::Write;
 use std::io::{BufRead, BufReader};
-#[allow(unused_imports)]
-use std::net::TcpListener;
+use std::net::{Shutdown, TcpListener};
 
 fn main() {
     println!("Logs from your program will appear here!");
@@ -11,19 +10,42 @@ fn main() {
     for stream in listener.incoming() {
         match stream {
             Ok(mut stream) => {
+                let mut headers = Vec::new();
+                let mut content_length: usize = 0;
                 let mut reader = BufReader::new(&stream);
-                let mut req = String::new();
-                let _ = reader.read_line(&mut req);
-                let mut iter = req.split_whitespace();
-                let path = iter.nth(1);
-                match path {
-                    Some("/") => {
-                        let _ = write!(stream, "HTTP/1.1 200 OK\r\n\r\n");
+                loop {
+                    let mut line = String::new();
+                    let _ = reader.read_line(&mut line);
+                    if line == "\r\n" {
+                        break;
                     }
-                    _ => {
+                    if line.to_lowercase().starts_with("content-length:") {
+                        content_length = line["content-length:".len()..]
+                            .trim()
+                            .parse()
+                            .unwrap_or_default();
+                    }
+                    line.pop();
+                    line.pop();
+                    headers.push(line);
+                }
+                if let Some(req) = headers.first() {
+                    let mut iter = req.split_whitespace();
+                    let path = iter.nth(1).unwrap_or("");
+                    if let Some(echo_str) = path.strip_prefix("/echo/") {
+                        let _ = write!(
+                            stream,
+                            "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\n\r\n{}",
+                            echo_str.len(),
+                            echo_str
+                        );
+                    } else if path == "/" {
+                        let _ = write!(stream, "HTTP/1.1 200 OK\r\n\r\n");
+                    } else {
                         let _ = write!(stream, "HTTP/1.1 404 Not Found\r\n\r\n");
                     }
                 }
+                println!("{}", content_length);
             }
             Err(e) => {
                 println!("error: {}", e);
