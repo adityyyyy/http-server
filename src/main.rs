@@ -5,6 +5,9 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::Path;
 
+use flate2::write::GzEncoder;
+use flate2::Compression;
+
 fn main() {
     let args: Vec<String> = env::args().collect();
     let mut directory = String::new();
@@ -80,36 +83,65 @@ fn parse_request(stream: &TcpStream) -> Option<Request> {
     })
 }
 
-fn respond(stream: &mut TcpStream, status: &str, content_type: Option<&str>, body: &[u8]) {
+fn accepts_gzip(headers: &HashMap<String, String>) -> bool {
+    headers
+        .get("accept-encoding")
+        .map(|v| v.split(',').any(|e| e.trim() == "gzip"))
+        .unwrap_or(false)
+}
+
+fn respond(
+    stream: &mut TcpStream,
+    status: &str,
+    content_type: Option<&str>,
+    body: &[u8],
+    use_gzip: bool,
+) {
+    let (final_body, encoding) = if use_gzip && !body.is_empty() {
+        let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+        let _ = encoder.write_all(body);
+        match encoder.finish() {
+            Ok(compressed) => (compressed, Some("gzip")),
+            Err(_) => (body.to_vec(), None),
+        }
+    } else {
+        (body.to_vec(), None)
+    };
+
     let mut response = format!("HTTP/1.1 {}\r\n", status);
     if let Some(ct) = content_type {
         response.push_str(&format!("Content-Type: {}\r\n", ct));
-        response.push_str(&format!("Content-Length: {}\r\n", body.len()));
+    }
+    if let Some(enc) = encoding {
+        response.push_str(&format!("Content-Encoding: {}\r\n", enc));
+    }
+    if content_type.is_some() {
+        response.push_str(&format!("Content-Length: {}\r\n", final_body.len()));
     }
     response.push_str("\r\n");
     let _ = stream.write_all(response.as_bytes());
-    if !body.is_empty() {
-        let _ = stream.write_all(body);
+    if !final_body.is_empty() {
+        let _ = stream.write_all(&final_body);
     }
 }
 
-fn handle_echo(stream: &mut TcpStream, echo_str: &str) {
-    respond(stream, "200 OK", Some("text/plain"), echo_str.as_bytes());
+fn handle_echo(stream: &mut TcpStream, echo_str: &str, use_gzip: bool) {
+    respond(stream, "200 OK", Some("text/plain"), echo_str.as_bytes(), use_gzip);
 }
 
-fn handle_user_agent(stream: &mut TcpStream, headers: &HashMap<String, String>) {
+fn handle_user_agent(stream: &mut TcpStream, headers: &HashMap<String, String>, use_gzip: bool) {
     let user_agent = headers.get("user-agent").map(|s| s.as_str()).unwrap_or("");
-    respond(stream, "200 OK", Some("text/plain"), user_agent.as_bytes());
+    respond(stream, "200 OK", Some("text/plain"), user_agent.as_bytes(), use_gzip);
 }
 
-fn handle_get_file(stream: &mut TcpStream, directory: &str, filename: &str) {
+fn handle_get_file(stream: &mut TcpStream, directory: &str, filename: &str, use_gzip: bool) {
     let file_path = Path::new(directory).join(filename);
     match fs::read(&file_path) {
         Ok(contents) => {
-            respond(stream, "200 OK", Some("application/octet-stream"), &contents);
+            respond(stream, "200 OK", Some("application/octet-stream"), &contents, use_gzip);
         }
         Err(_) => {
-            respond(stream, "404 Not Found", None, &[]);
+            respond(stream, "404 Not Found", None, &[], false);
         }
     }
 }
@@ -118,10 +150,10 @@ fn handle_post_file(stream: &mut TcpStream, directory: &str, filename: &str, bod
     let file_path = Path::new(directory).join(filename);
     match fs::write(&file_path, body) {
         Ok(_) => {
-            respond(stream, "201 Created", None, &[]);
+            respond(stream, "201 Created", None, &[], false);
         }
         Err(_) => {
-            respond(stream, "500 Internal Server Error", None, &[]);
+            respond(stream, "500 Internal Server Error", None, &[], false);
         }
     }
 }
@@ -132,19 +164,21 @@ fn handle_connection(mut stream: TcpStream, directory: &str) {
         None => return,
     };
 
+    let use_gzip = accepts_gzip(&request.headers);
+
     if let Some(echo_str) = request.path.strip_prefix("/echo/") {
-        handle_echo(&mut stream, echo_str);
+        handle_echo(&mut stream, echo_str, use_gzip);
     } else if request.path == "/user-agent" {
-        handle_user_agent(&mut stream, &request.headers);
+        handle_user_agent(&mut stream, &request.headers, use_gzip);
     } else if let Some(filename) = request.path.strip_prefix("/files/") {
         match request.method.as_str() {
-            "GET" => handle_get_file(&mut stream, directory, filename),
+            "GET" => handle_get_file(&mut stream, directory, filename, use_gzip),
             "POST" => handle_post_file(&mut stream, directory, filename, &request.body),
-            _ => respond(&mut stream, "405 Method Not Allowed", None, &[]),
+            _ => respond(&mut stream, "405 Method Not Allowed", None, &[], false),
         }
     } else if request.path == "/" {
-        respond(&mut stream, "200 OK", None, &[]);
+        respond(&mut stream, "200 OK", None, &[], false);
     } else {
-        respond(&mut stream, "404 Not Found", None, &[]);
+        respond(&mut stream, "404 Not Found", None, &[], false);
     }
 }
