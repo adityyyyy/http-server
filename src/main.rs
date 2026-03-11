@@ -1,6 +1,6 @@
 use std::io::Write;
 use std::io::{BufRead, BufReader};
-use std::net::{Shutdown, TcpListener};
+use std::net::TcpListener;
 
 fn main() {
     println!("Logs from your program will appear here!");
@@ -11,7 +11,8 @@ fn main() {
         match stream {
             Ok(mut stream) => {
                 let mut headers = Vec::new();
-                // let mut content_length: usize = 0;
+                let mut content_length: usize = 0;
+                let mut user_agent = String::new();
                 let mut reader = BufReader::new(&stream);
                 loop {
                     let mut line = String::new();
@@ -19,12 +20,15 @@ fn main() {
                     if line == "\r\n" {
                         break;
                     }
-                    // if line.to_lowercase().starts_with("content-length:") {
-                    //     content_length = line["content-length:".len()..]
-                    //         .trim()
-                    //         .parse()
-                    //         .unwrap_or_default();
-                    // }
+                    if line.to_lowercase().starts_with("user-agent") {
+                        user_agent = line["user-agent:".len()..].trim().to_string();
+                    }
+                    if line.to_lowercase().starts_with("content-length:") {
+                        content_length = line["content-length:".len()..]
+                            .trim()
+                            .parse()
+                            .unwrap_or_default();
+                    }
                     line.pop();
                     line.pop();
                     headers.push(line);
@@ -39,7 +43,7 @@ fn main() {
                             echo_str.len(),
                             echo_str
                         );
-                    } else if let Some(user_agent) = path.strip_prefix("/user-agent") {
+                    } else if path == "/user-agent" {
                         let _ = write!(
                             stream,
                             "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\n\r\n{}",
@@ -52,6 +56,7 @@ fn main() {
                         let _ = write!(stream, "HTTP/1.1 404 Not Found\r\n\r\n");
                     }
                 }
+                println!("{}", content_length);
             }
             Err(e) => {
                 println!("error: {}", e);
