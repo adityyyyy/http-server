@@ -39,6 +39,13 @@ fn main() {
                             echo_str.len(),
                             echo_str
                         );
+                    } else if let Some(user_agent) = path.strip_prefix("/user-agent") {
+                        let _ = write!(
+                            stream,
+                            "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\n\r\n{}",
+                            user_agent.len(),
+                            user_agent
+                        );
                     } else if path == "/" {
                         let _ = write!(stream, "HTTP/1.1 200 OK\r\n\r\n");
                     } else {
