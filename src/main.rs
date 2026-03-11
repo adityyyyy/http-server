@@ -11,7 +11,7 @@ fn main() {
         match stream {
             Ok(mut stream) => {
                 let mut headers = Vec::new();
-                let mut content_length: usize = 0;
+                // let mut content_length: usize = 0;
                 let mut reader = BufReader::new(&stream);
                 loop {
                     let mut line = String::new();
@@ -19,12 +19,12 @@ fn main() {
                     if line == "\r\n" {
                         break;
                     }
-                    if line.to_lowercase().starts_with("content-length:") {
-                        content_length = line["content-length:".len()..]
-                            .trim()
-                            .parse()
-                            .unwrap_or_default();
-                    }
+                    // if line.to_lowercase().starts_with("content-length:") {
+                    //     content_length = line["content-length:".len()..]
+                    //         .trim()
+                    //         .parse()
+                    //         .unwrap_or_default();
+                    // }
                     line.pop();
                     line.pop();
                     headers.push(line);
@@ -52,7 +52,6 @@ fn main() {
                         let _ = write!(stream, "HTTP/1.1 404 Not Found\r\n\r\n");
                     }
                 }
-                println!("{}", content_length);
             }
             Err(e) => {
                 println!("error: {}", e);
